@@ -37,6 +37,13 @@ function ReadAloud:isActive()
     return self.state ~= "stopped"
 end
 
+--- Let the plugin keep its Android media session in step with the reading.
+local function notifyState(self, state)
+    if self.plugin and self.plugin.onReadAloudState then
+        self.plugin:onReadAloudState(state)
+    end
+end
+
 local function speakable(text)
     return text and text:find("[%w\128-\255]") ~= nil
 end
@@ -138,6 +145,7 @@ function ReadAloud:start(first)
     self.list = {}
     self.state = "playing"
     self.current = nil
+    notifyState(self, "playing")
 
     -- Lazily walk the book; only speakable sentences are read.
     local last
@@ -243,6 +251,7 @@ function ReadAloud:_finish()
     self.state = "stopped"
     self._follow_token = (self._follow_token or 0) + 1
     BookText.clearHighlight(self.ui)
+    notifyState(self, "stopped")
 end
 
 function ReadAloud:stop()
@@ -265,10 +274,12 @@ function ReadAloud:togglePause()
         else
             voice:stop()
         end
+        notifyState(self, "paused")
     elseif self.state == "paused" then
         if voice:isPaused() then
             voice:resume()
             self.state = "playing"
+            notifyState(self, "playing")
         else
             local from = self.current and self.current.first
             self.state = "stopped"

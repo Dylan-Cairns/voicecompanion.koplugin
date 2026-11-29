@@ -81,7 +81,7 @@ You can also mix voices: in `configuration.lua`, set `pronounce.engine`, `read_a
 | Playback bar | While anything is spoken, a small bar at the bottom of the page shows *Loading voice… / Reading / Paused* with **Pause/Resume** and **Stop** |
 | Tools → **Voice Companion** | Read aloud from this page, Pause/Resume, Stop, Summarize this page, Ask about the book, Settings, Diagnostics |
 | Gestures | *Voice Companion: read aloud / pause-resume / stop / summarize* in KOReader's gesture manager |
-| Earbud / headset **play/pause** (Android) | Pauses and resumes the reading or speech while KOReader is in front. When nothing is being spoken the button is left to other apps, so music keeps working. Turn it off under **Settings → Reading aloud → Bluetooth play/pause button**. |
+| Earbud / headset **play/pause** (Android) | Pauses and resumes the reading or speech while KOReader is in front. Android sends Bluetooth AVRCP keys to a media session rather than the app's input queue, so Voice Companion owns one while read-aloud is running (a small Java bridge, shipped as `classes.dex`); ordinary media keys are caught by the input hook. When nothing is being spoken the session is closed, so music keeps working. Turn it off under **Settings → Reading aloud → Bluetooth play/pause button**. |
 
 Audio is cached on the device (50 MB by default), so replaying a word or sentence costs nothing.
 
@@ -122,7 +122,7 @@ Common issues:
 
 ## How it works
 
-- No helper `.dex` and no native binaries. On Android, the plugin calls `TextToSpeech` and `MediaPlayer` directly through JNI. Every call is typed and exception-checked, so a Java error becomes a message instead of a crash.
+- A tiny Java bridge (`voicecompanion/java/classes.dex`, source and build script included) owns an Android `MediaSession` while read-aloud runs, because Bluetooth earbuds only deliver play/pause there. Everything else calls `TextToSpeech` and `MediaPlayer` directly through JNI; every call is typed and exception-checked, so a Java error becomes a message instead of a crash.
 - Network requests run in a background process, so the reader never freezes.
 - Book sentences are built from KOReader's own word positions, so highlights line up exactly with the text on screen.
 
@@ -143,6 +143,7 @@ The code layout:
 | `voicecompanion/features/` | Speak, coach, explain, read-aloud |
 | `voicecompanion/tts/`, `voicecompanion/audio/` | Engines and players |
 | `voicecompanion/jni.lua` | Safe JNI bridge |
+| `voicecompanion/java/` | Java `MediaSession` bridge for earbuds, built to `classes.dex` |
 
 ## License
 

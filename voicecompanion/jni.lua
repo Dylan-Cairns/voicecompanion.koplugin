@@ -218,6 +218,20 @@ function Helper:callStatic(class_name, name, sig, ...)
     return convert(self, r, value)
 end
 
+--- Call a static method on a class object obtained at runtime (for example
+-- the result of `ClassLoader.loadClass`), instead of looking the class up by
+-- name with FindClass.  `clazz` may be a local or global reference.
+function Helper:callStaticOn(clazz, name, sig, ...)
+    if clazz == nil then error("callStatic " .. name .. " on null class", 0) end
+    local env = self.env
+    local types, r = JNI.parseSignature(sig)
+    local mid = self:_methodID(clazz, name, sig, true)
+    local jv = self:_args(types, ...)
+    local value = env[0]["CallStatic" .. CALL[r] .. "MethodA"](env, clazz, mid, jv)
+    self:check(name)
+    return convert(self, r, value)
+end
+
 --- Construct an object: J:new("android/media/MediaPlayer", "()V")
 function Helper:new(class_name, sig, ...)
     local env = self.env

@@ -64,6 +64,41 @@ function VoiceCompanion:installMediaKeys()
     end
 end
 
+--- Android only: own a media session while read-aloud runs.  Bluetooth
+-- earbuds send AVRCP play/pause keys to the media session, not through the
+-- input queue, so this is what lets them pause and resume reading.
+function VoiceCompanion:onReadAloudState(state)
+    if not require("device"):isAndroid() then return end
+    local cfg = require("voicecompanion/config").load()
+    local enabled = not (cfg.read_aloud and cfg.read_aloud.media_buttons == false)
+    if not enabled then
+        if self.media_session then self.media_session:close() end
+        return
+    end
+    local ms = self:getMediaSession()
+    if state == "stopped" then
+        ms:close()
+        return
+    end
+    if self._media_session_failed then return end
+    local ok, err = ms:open()
+    if not ok then
+        self._media_session_failed = true
+        logger.warn("VoiceCompanion: media session not available:", err)
+        return
+    end
+    ms:setPlaying(state == "playing")
+end
+
+function VoiceCompanion:getMediaSession()
+    if not self.media_session then
+        self.media_session = require("voicecompanion/features/media_session"):new(function(action)
+            self:onMediaSessionEvent(action)
+        end)
+    end
+    return self.media_session
+end
+
 --- Shared Voice instance, created on first use.
 function VoiceCompanion:getVoice()
     if not self.voice then
@@ -367,6 +402,16 @@ function VoiceCompanion:_actOnMediaKey(code)
     return self:onVoiceCompanionPauseResume()
 end
 
+--- A press reported by the Java media session: "toggle", "play" or "pause".
+function VoiceCompanion:onMediaSessionEvent(action)
+    local cfg = require("voicecompanion/config").load()
+    if cfg.read_aloud and cfg.read_aloud.media_buttons == false then return end
+    local code = action == "play" and MEDIA_PLAY or action == "pause" and MEDIA_PAUSE or 85
+    if not self:_actOnMediaKey(code) then
+        logger.dbg("VoiceCompanion: media session button ignored:", action)
+    end
+end
+
 function VoiceCompanion:onVoiceCompanionSummary()
     require("voicecompanion/features/explain").run(self, "summary")
     return true
@@ -484,6 +529,7 @@ end
 
 function VoiceCompanion:onExit()
     self:onVoiceCompanionStop()
+    if self.media_session then self.media_session:close() end
     if self.voice then self.voice:shutdown() end
 end
 
