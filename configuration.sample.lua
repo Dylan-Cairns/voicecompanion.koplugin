@@ -139,6 +139,10 @@ return {
         -- Leave citation and footnote labels out of the spoken text.  They
         -- stay visible on the page and can still be tapped.
         skip_citations = false,
+        -- Android: use the play/pause button on Bluetooth earbuds and
+        -- headsets to pause and resume what Voice Companion is playing.
+        -- When nothing is playing the button is left to other apps.
+        media_buttons = true,
     },
 
     -- Cut the silence some models (Gemini TTS) add before and after each

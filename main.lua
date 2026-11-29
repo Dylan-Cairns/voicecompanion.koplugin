@@ -48,6 +48,20 @@ function VoiceCompanion:init()
     if self.ui.dictionary and self.ui.dictionary.addToDictButtons then
         self:addDictionaryButtons()
     end
+    self:installMediaKeys()
+end
+
+--- Android only: let headset and earbud play/pause buttons work while we
+-- speak.  KOReader hands media keys back to the system, so they never reach
+-- a plugin; this hooks the one call all Android input events pass through.
+function VoiceCompanion:installMediaKeys()
+    if not require("device"):isAndroid() then return end
+    local uninstall = require("voicecompanion/features/media_keys").install(function(code)
+        return self:onMediaKey(code)
+    end)
+    if not uninstall then
+        logger.dbg("VoiceCompanion: media buttons are not available")
+    end
 end
 
 --- Shared Voice instance, created on first use.
@@ -315,6 +329,42 @@ function VoiceCompanion:onVoiceCompanionPauseResume()
         if voice:canPause() then voice:pause() else voice:stop() end
     end
     return true
+end
+
+-- Media keys the wrapper passes to us.  85 and 79 toggle; 126/127 say which
+-- way, so a "play" while already playing is left for other apps.
+local MEDIA_PLAY, MEDIA_PAUSE = 126, 127
+
+--- One media button press.  Returns true when it did something, so the
+-- wrapper consumes the key instead of other apps acting on it too.
+function VoiceCompanion:onMediaKey(code)
+    local cfg = require("voicecompanion/config").load()
+    local enabled = not (cfg.read_aloud and cfg.read_aloud.media_buttons == false)
+    local acted = enabled and self:_actOnMediaKey(code)
+    if not acted then
+        logger.dbg("VoiceCompanion: media button", code,
+            enabled and "ignored: nothing to play or pause" or "disabled in settings")
+    end
+    return acted
+end
+
+function VoiceCompanion:_actOnMediaKey(code)
+    local ra = self.read_aloud
+    if ra and ra:isActive() then
+        if code == MEDIA_PLAY and ra.state == "playing" then return false end
+        if code == MEDIA_PAUSE and ra.state ~= "playing" then return false end
+        ra:togglePause()
+        return true
+    end
+
+    -- One-off speech (pronunciation help, explanations).
+    local voice = self.voice
+    if not voice then return false end
+    local paused = voice:isPaused()
+    if code == MEDIA_PLAY and not paused then return false end
+    if code == MEDIA_PAUSE and paused then return false end
+    if not paused and not voice.busy then return false end
+    return self:onVoiceCompanionPauseResume()
 end
 
 function VoiceCompanion:onVoiceCompanionSummary()

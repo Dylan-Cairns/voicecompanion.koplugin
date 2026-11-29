@@ -80,6 +80,10 @@ Config.DEFAULTS = {
         -- Leave citation and footnote labels (vault-reader's noteref links)
         -- out of the spoken text.  They stay visible and tappable.
         skip_citations = false,
+        -- Android: the play/pause button on Bluetooth earbuds and headsets
+        -- pauses and resumes what Voice Companion is playing.  When nothing
+        -- is playing the button is left to other apps.
+        media_buttons = true,
     },
     -- Cut the silence some models (Gemini TTS) add around each clip.
     -- pcm audio only.

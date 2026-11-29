@@ -255,6 +255,12 @@ function SettingsMenu.readAloudItems()
             help_text = _("Leaves citation and footnote labels out of the spoken text. They stay visible on the page and can still be tapped."),
         },
         {
+            text = _("Bluetooth play/pause button"),
+            checked_func = function() return get("media_buttons") ~= false end,
+            callback = function() saveOrWarn("read_aloud.media_buttons", get("media_buttons") == false) end,
+            help_text = _("Android only: pause and resume what Voice Companion is playing from earbuds or a headset. When nothing is playing, the button is left to other apps."),
+        },
+        {
             text = _("Trim silence around AI audio (pcm)"),
             checked_func = function() return Config.load().trim_silence ~= false end,
             callback = function() saveOrWarn("trim_silence", Config.load().trim_silence == false) end,

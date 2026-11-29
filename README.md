@@ -81,6 +81,7 @@ You can also mix voices: in `configuration.lua`, set `pronounce.engine`, `read_a
 | Playback bar | While anything is spoken, a small bar at the bottom of the page shows *Loading voice… / Reading / Paused* with **Pause/Resume** and **Stop** |
 | Tools → **Voice Companion** | Read aloud from this page, Pause/Resume, Stop, Summarize this page, Ask about the book, Settings, Diagnostics |
 | Gestures | *Voice Companion: read aloud / pause-resume / stop / summarize* in KOReader's gesture manager |
+| Earbud / headset **play/pause** (Android) | Pauses and resumes the reading or speech while KOReader is in front. When nothing is being spoken the button is left to other apps, so music keeps working. Turn it off under **Settings → Reading aloud → Bluetooth play/pause button**. |
 
 Audio is cached on the device (50 MB by default), so replaying a word or sentence costs nothing.
 
