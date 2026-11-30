@@ -144,6 +144,7 @@ The code layout:
 | `voicecompanion/tts/`, `voicecompanion/audio/` | Engines and players |
 | `voicecompanion/jni.lua` | Safe JNI bridge |
 | `voicecompanion/java/` | Java `MediaSession` bridge for earbuds, built to `classes.dex` |
+| `docs/device-runbook.md` | On-device checks on the BOOX Go 6 (test log, not user docs) |
 
 ## License
 
