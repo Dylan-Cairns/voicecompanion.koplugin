@@ -69,6 +69,10 @@ end
 -- input queue, so this is what lets them pause and resume reading.
 function VoiceCompanion:onReadAloudState(state)
     if not require("device"):isAndroid() then return end
+    -- Keep the screen on while narration is actually playing.  The flag lives
+    -- on KOReader's own window, so it works whether FreeKiosk's activity is
+    -- visible (dedicated mode) or hidden (multi-app mode).
+    require("voicecompanion/features/keep_screen_on").set(state == "playing")
     local cfg = require("voicecompanion/config").load()
     local enabled = not (cfg.read_aloud and cfg.read_aloud.media_buttons == false)
     if not enabled then

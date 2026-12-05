@@ -1,5 +1,6 @@
 package vc;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.media.session.MediaSession;
@@ -7,6 +8,8 @@ import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
+import android.view.Window;
+import android.view.WindowManager;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -80,6 +83,34 @@ public final class MediaBridge {
             return;
         }
         setState(session, playing);
+    }
+
+    /**
+     * Keep the activity's screen on (or let it sleep again).
+     *
+     * <p>Changing window flags from the Lua/JNI thread throws
+     * {@code CalledFromWrongThreadException}, because the layout update ends
+     * in {@code ViewRootImpl.requestLayout()}.  Posting the change through the
+     * activity's main looper avoids that.
+     */
+    public static void setKeepScreenOn(final Activity activity, final boolean keepOn) {
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Window window = activity.getWindow();
+                if (window == null) {
+                    return;
+                }
+                if (keepOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            }
+        });
     }
 
     /** Release the session; safe to call more than once. */

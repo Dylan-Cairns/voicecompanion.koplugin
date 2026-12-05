@@ -1,10 +1,10 @@
 # Device notes: BOOX Go 6 (Android 11)
 
 On-device checks for the features on the `skip-citations` branch: playback
-speed, citation skipping, paragraph-aware request grouping and Bluetooth earbud
-control. Everything here ran on a BOOX Go 6 (1072x1448, Android 11 / SDK 30)
-with KOReader's launcher and the kiosk-style lockdown on. CI numbers refer to
-the runs for the commits named.
+speed, citation skipping, paragraph-aware request grouping, Bluetooth earbud
+control and screen-awake while reading aloud. Everything here ran on a BOOX
+Go 6 (1072x1448, Android 11 / SDK 30) with KOReader's launcher and the
+kiosk-style lockdown on. CI numbers refer to the runs for the commits named.
 
 This is a test log, not user documentation; see the README for behaviour and
 settings.
@@ -225,9 +225,10 @@ subclass it from Lua.
 ### The bridge
 
 `voicecompanion/java/vc/MediaBridge.java` uses only public framework APIs
-(`MediaSession`, `PlaybackState`, `Handler`). It is built to
-`voicecompanion/java/classes.dex` (3,424 bytes) and loaded at runtime with
-`DexClassLoader` - no APK install, no unlock, nothing outside the plugin.
+(`MediaSession`, `PlaybackState`, `Handler`, and the activity's window flags).
+It is built to `voicecompanion/java/classes.dex` (4,116 bytes) and loaded at
+runtime with `DexClassLoader` - no APK install, no unlock, nothing outside the
+plugin.
 
 - `start(Context, path)` creates one session named `VoiceCompanion`, sets
   `FLAG_HANDLES_MEDIA_BUTTONS | FLAG_HANDLES_TRANSPORT_CONTROLS`, and installs
@@ -242,6 +243,9 @@ subclass it from Lua.
 - `setPlaying(bool)` publishes `STATE_PLAYING`/`STATE_PAUSED` with actions
   `PLAY | PAUSE | PLAY_PAUSE` (dumpsys shows actions `518`), so the earbuds and
   the system's media UI track the real state.
+- `setKeepScreenOn(Activity, boolean)` posts `FLAG_KEEP_SCREEN_ON` on or off
+  to the activity's UI thread; the keep-screen section below explains why it
+  cannot be called directly from Lua.
 - `stop()` releases the session, so when read-aloud ends the button goes back
   to other apps instead of being captured forever.
 
@@ -301,3 +305,46 @@ Synced `ad28e37`, restarted KOReader, started read-aloud on Nkrumah:
 
 The input hook stays for HID/headset keys and injected keyevents; the media
 session is what the earbuds use.
+
+## Keep the screen awake while reading aloud
+
+The Go 6's Onyx power manager ignored Android's `screen_off_timeout`
+(`2147483647`) and `sys.onyx.idledelay=10000` while KOReader was in front:
+about ten seconds after the device became idle, `PowerManagerService` logged
+`Enter idle mode` and `ONYX_PM_STATE` went `on[0] -> freeze[1]`. Before the
+fix, the same idle path reached `ONYX_PM_STATE ... freeze[1]` at 14:51:11
+while KOReader was foreground and narrating.
+
+`voicecompanion/features/keep_screen_on.lua` now sets
+`WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` on KOReader's own window
+while read-aloud is playing. `main.lua`'s `onReadAloudState` calls it with
+`state == "playing"`; pause, stop, close and exit clear it. The flag is on
+the activity window, so it works in FreeKiosk's multi-app mode as well as
+dedicated mode.
+
+The flag cannot be set from Lua directly: `Window.addFlags()` ends in
+`ViewRootImpl.requestLayout()`, which throws
+`CalledFromWrongThreadException` on KOReader's native thread. The Java
+bridge's `MediaBridge.setKeepScreenOn(Activity, boolean)` posts the change
+with `Activity.runOnUiThread()`. A `PowerManager` wakelock was not an option:
+the launcher manifest has no `android.permission.WAKE_LOCK`.
+
+Verified on the device (KOReader PID 7688, Android 11), with narration
+playing and `dumpsys battery unplug` simulating an unplugged charger:
+
+- Start -> `fl=KEEP_SCREEN_ON`, log `VoiceCompanion: keep screen on true`,
+  `mWakeLockSummary=0x1`.
+- Pause -> flag cleared, log `keep screen on false`; resume -> flag and
+  wakelock restored; stop -> flag cleared and the media session closed.
+- About five minutes off-power: `mPlugType=0`, `mStayOn=false`,
+  `mWakeLockSummary=0x1`, `mUserActivitySummary=0x2`. Onyx still logged
+  `Enter idle mode` / `GOING_TO_IDLE` once, but no
+  `ONYX_PM_STATE ... freeze[1]` followed; audio kept playing, the page
+  advanced, the screenshot stayed bright and `mScreenState=ON`.
+- After the test, `dumpsys battery reset` restored USB power
+  (`mPlugType=2`), stop cleared the flag, and `mWakeLockSummary` returned
+  to `0x0`.
+
+Not verified: a physical charger removal (the test used `dumpsys battery
+unplug`, then reset it), and other Onyx models or Android versions. USB adb
+stayed connected throughout; Wi-Fi adb was blocked by the router.
