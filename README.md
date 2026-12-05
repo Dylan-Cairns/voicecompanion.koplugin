@@ -9,6 +9,15 @@ Hear what you read. Voice Companion is a [KOReader](https://github.com/koreader/
 
 It works with **any OpenAI-compatible API**, including [OpenRouter](https://openrouter.ai), OpenAI, Groq and self-hosted servers such as Kokoro-FastAPI. It can also use the **device's own text-to-speech** offline at no cost.
 
+## This fork
+
+This is [Dylan-Cairns's](https://github.com/Dylan-Cairns) fork of
+[imanedr/voicecompanion.koplugin](https://github.com/imanedr/voicecompanion.koplugin).
+It adds cloud speech speed, paragraph-aware read-aloud groups, citation
+skipping, Bluetooth earbud controls and keep-screen-on. See
+[CHANGELOG.md](CHANGELOG.md) for the full list, and
+[docs/device-runbook.md](docs/device-runbook.md) for the BOOX Go 6 checks.
+
 | Selection → Voice… | Pronunciation coach | Explanation |
 |---|---|---|
 | ![Voice actions](docs/screenshots/voice-actions.png) | ![Pronunciation coach](docs/screenshots/pronunciation-coach.png) | ![Explain](docs/screenshots/explain.png) |
