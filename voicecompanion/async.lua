@@ -7,8 +7,10 @@ through a small result file rather than a pipe, so a large payload can never
 block the child on a full pipe buffer.  The child must not touch the UI,
 JNI or any device driver: only files and sockets.
 
-If forking is not possible, the work runs synchronously instead (the UI
-freezes for the duration, but the feature still works).
+If forking is not possible, the request fails (the caller reports it) instead
+of running on the UI thread, which would freeze the reader for the whole
+network timeout.  `Async.force_sync` is the one deliberate exception, for
+diagnostics that need to run their work in-process.
 --]]
 
 local UIManager = require("ui/uimanager")
@@ -16,7 +18,8 @@ local logger = require("logger")
 
 local Async = {
     POLL_INTERVAL = 0.15,
-    -- Set to true (e.g. from Diagnostics) to force the synchronous path.
+    -- Set to true (e.g. from Diagnostics) to run the work in this process
+    -- instead of forking.  Only for tests and diagnostics: it blocks the UI.
     force_sync = false,
 }
 
@@ -82,22 +85,24 @@ function Async.run(work, on_done, opts)
     end
 
     local ffiutil = require("ffi/util")
-    local pid
-    if not Async.force_sync then
-        pid = ffiutil.runInSubProcess(function()
-            local ok, a, b = pcall(work)
-            if ok then
-                writeResult(result_path, a, b)
-            else
-                writeResult(result_path, false, tostring(a))
-            end
-        end)
-    end
-    if not pid then
-        if not Async.force_sync then
-            logger.warn("VoiceCompanion: fork failed, running request synchronously")
-        end
+    if Async.force_sync then
         runInline()
+        function handle.cancel() handle.cancelled = true end
+        return handle
+    end
+    local pid = ffiutil.runInSubProcess(function()
+        local ok, a, b = pcall(work)
+        if ok then
+            writeResult(result_path, a, b)
+        else
+            writeResult(result_path, false, tostring(a))
+        end
+    end)
+    if not pid then
+        -- Running the request here would freeze the UI for its whole duration
+        -- (up to the timeout).  Fail it instead, so the caller can report it.
+        logger.warn("VoiceCompanion: could not start a background request")
+        UIManager:scheduleIn(0, function() finish(false, "could not start a background request") end)
         function handle.cancel() handle.cancelled = true end
         return handle
     end
