@@ -21,33 +21,13 @@ local Async = require("voicecompanion/async")
 local AudioCache = require("voicecompanion/audiocache")
 local Config = require("voicecompanion/config")
 local Provider = require("voicecompanion/provider")
+local log = require("voicecompanion/log")
 
 local Voice = {}
 Voice.__index = Voice
 
 local has_socket, socket = pcall(require, "socket")
 local now = has_socket and socket.gettime or os.time
-
-local TIMING_LOG_MAX = 64 * 1024
-
---- Append a line to cache/voicecompanion/timing.log (kept small), so slow
--- starts can be diagnosed on a device without logcat.
-local function timing(fmt, ...)
-    local line = string.format(fmt, ...)
-    local ok, err = pcall(function()
-        local path = Async.tempDir() .. "/timing.log"
-        local f = io.open(path, "a")
-        if not f then return end
-        if f:seek("end") > TIMING_LOG_MAX then
-            f:close()
-            f = io.open(path, "w")
-            if not f then return end
-        end
-        f:write(os.date("%H:%M:%S "), line, "\n")
-        f:close()
-    end)
-    if not ok then logger.dbg("VoiceCompanion: timing log failed:", err) end
-end
 
 function Voice:new()
     local o = setmetatable({}, self)
@@ -182,8 +162,16 @@ function Voice:_fetch(text, plan, cfg, on_ready)
     end
     waiting = { on_ready }
     self._inflight[plan.path] = waiting
+    -- The timeout the request itself uses.  A provider may set its own (see
+    -- Config.activeProvider), and the worker deadline has to allow for it:
+    -- otherwise the worker is killed while HTTP is still waiting, or the other
+    -- way round.
+    local request_timeout = cfg.timeout or 60
+    if plan.engine == "cloud" and plan.provider and plan.provider.timeout then
+        request_timeout = plan.provider.timeout
+    end
     local work
-    local timeout = cfg.timeout
+    local timeout = request_timeout
     if plan.engine == "cloud" then
         local p, path = plan.provider, plan.path
         local req = { voice = plan.voice, format = plan.format, trim_silence = plan.trim }
@@ -198,7 +186,7 @@ function Voice:_fetch(text, plan, cfg, on_ready)
             return ok, res
         end
         -- Room for the retry.
-        timeout = (cfg.timeout or 60) * 2 + delay
+        timeout = request_timeout * 2 + delay
     else
         local local_cfg, path, rate = cfg.local_tts, plan.path, plan.rate
         work = function()
@@ -212,28 +200,42 @@ function Voice:_fetch(text, plan, cfg, on_ready)
         local ok, err = pcall(AudioCache.trim, cfg.cache_mb)
         if not ok then logger.warn("VoiceCompanion: cache trim failed:", err) end
     end
-    timing("fetch start  %s, %d chars", plan.engine, #text)
-    self._handles[plan.path] = Async.run(work, function(ok, payload)
+    -- Name the job by its cache file: that name also identifies the mp3/wav on
+    -- disk, so a log line can be matched to the audio it produced.
+    local job = plan.path:match("[^/\\]+$") or plan.path
+    log("fetch start  %s %s, %d chars, %.0fs", plan.engine, job, #text, timeout)
+    local handle = Async.run(work, function(ok, payload)
         self._inflight[plan.path] = nil
         self._handles[plan.path] = nil
         self._fetching = math.max(0, self._fetching - 1)
-        timing("fetch %s %.2fs, %d chars", ok and "done " or "FAIL ", now() - started, #text)
+        log("fetch %s %s %.2fs, %d chars", ok and "done " or "FAIL ", job, now() - started, #text)
         if not ok then logger.warn("VoiceCompanion: synthesis failed:", payload) end
         for _, cb in ipairs(waiting) do
             local cok, cerr = pcall(cb, ok, payload)
             if not cok then logger.err("VoiceCompanion: callback error:", cerr) end
         end
     end, { timeout = timeout })
+    handle.job, handle.started, handle.bytes, handle.budget = job, started, #text, timeout
+    self._handles[plan.path] = handle
 end
 
 --- Cancel every request in flight (their callbacks are dropped).
-function Voice:_cancelFetches()
+-- @param reason string|nil  why the work is being dropped, for the log
+function Voice:_cancelFetches(reason)
     local handles = self._handles
     self._handles = {}
     self._inflight = {}
     self._fetching = 0
     for _, h in pairs(handles) do
-        if h and h.cancel then h:cancel() end
+        if h then
+            -- Without this, a cancelled request and a request that never
+            -- answered leave exactly the same trace: nothing.
+            if h.job then
+                log("fetch cancel %s after %.1fs, %d chars (%s)",
+                    h.job, now() - (h.started or now()), h.bytes or 0, reason or "stop")
+            end
+            if h.cancel then h:cancel() end
+        end
     end
 end
 
@@ -292,7 +294,7 @@ function Voice:_speak(text, opts, on_done, internal)
         self._play_started = nil
         if play_started then
             self._last_end = now()
-            timing("end          %d chars, %.2fs", #text, self._last_end - play_started)
+            log("end          %d chars, %.2fs", #text, self._last_end - play_started)
         end
         if not internal.seq or not ok then self:_setState("idle") end
         on_done(ok, e)
@@ -302,9 +304,9 @@ function Voice:_speak(text, opts, on_done, internal)
         self._play_started = play_started
         local gap = self._last_end and (play_started - self._last_end)
         if gap and gap < 60 then
-            timing("play         %d chars, gap %.2fs", #text, gap)
+            log("play         %d chars, gap %.2fs", #text, gap)
         else
-            timing("play         %d chars", #text)
+            log("play         %d chars", #text)
         end
         if internal.on_play then internal.on_play() end
     end
@@ -418,10 +420,11 @@ function Voice:_halt()
 end
 
 --- Stop playback and drop every pending request.
-function Voice:stop()
+-- @param reason string|nil  why (for the log): "user stop", "suspend", ...
+function Voice:stop(reason)
     self._seq = self._seq + 1
     self:_halt()
-    self:_cancelFetches()
+    self:_cancelFetches(reason)
     self._last_end = nil
     self:_setState("idle")
 end

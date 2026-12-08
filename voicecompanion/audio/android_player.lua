@@ -11,6 +11,9 @@ local JNI = require("voicecompanion/jni")
 local AndroidPlayer = {
     name = "Android MediaPlayer",
     POLL_INTERVAL = 0.2,
+    -- How close to the end counts as the end: mp3 frame padding and the last
+    -- poll can leave a few tens of milliseconds unplayed.
+    END_SLACK_MS = 50,
 }
 AndroidPlayer.__index = AndroidPlayer
 
@@ -76,6 +79,10 @@ function AndroidPlayer:play(path, on_done, opts)
     local duration = result.duration or 0
     self._position, self._duration = 0, duration > 0 and duration or nil
     local idle_polls = 0
+    local function finish(ok, err)
+        self:_release()
+        if on_done then on_done(ok, err) end
+    end
 
     local function poll()
         if token ~= self._token or not self._mp then return end
@@ -90,8 +97,7 @@ function AndroidPlayer:play(path, on_done, opts)
             }
         end)
         if not pok then
-            self:_release()
-            if on_done then on_done(false, state) end
+            finish(false, state)
             return
         end
         -- Done when the player stopped on its own, confirmed on two polls
@@ -102,10 +108,25 @@ function AndroidPlayer:play(path, on_done, opts)
         else
             idle_polls = 0
         end
-        local at_end = duration > 0 and state.position >= duration - 50
-        if idle_polls >= 2 or (at_end and not state.playing) then
-            self:_release()
-            if on_done then on_done(true) end
+        local at_end = duration > 0
+            and state.position >= duration - AndroidPlayer.END_SLACK_MS
+        if at_end and not state.playing then
+            finish(true)
+            return
+        end
+        if idle_polls >= 2 then
+            -- A player that was paused from outside reports "not playing" too:
+            -- an audio-focus change, a Bluetooth route change, another device
+            -- taking the earbuds.  Only the position tells that apart from the
+            -- end of the clip; calling it finished would silently skip text.
+            if duration <= 0 then
+                -- No length to compare with: the quiet polls are all there is.
+                logger.warn("VoiceCompanion: playback ended with unknown duration")
+                finish(true)
+            else
+                finish(false, string.format("playback stopped at %.1fs of %.1fs",
+                    state.position / 1000, duration / 1000))
+            end
             return
         end
         UIManager:scheduleIn(self.POLL_INTERVAL, poll)

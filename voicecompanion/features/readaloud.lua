@@ -13,6 +13,7 @@ local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local BookText = require("voicecompanion/reader/booktext")
 local Config = require("voicecompanion/config")
+local log = require("voicecompanion/log")
 local _ = require("gettext")
 
 local ReadAloud = {
@@ -145,6 +146,7 @@ function ReadAloud:start(first)
     self.list = {}
     self.state = "playing"
     self.current = nil
+    self.pending = nil
     notifyState(self, "playing")
 
     -- Lazily walk the book; only speakable sentences are read.
@@ -187,12 +189,25 @@ function ReadAloud:start(first)
         prefetch = cfg.read_aloud.prefetch or 2,
         parallel = cfg.read_aloud.parallel or 2,
     }, {
-        on_play = function(i) self:_show(list[i]) end,
+        -- The group being prepared (or playing): the place to resume from.
+        on_item = function(i) self.pending = list[i] end,
+        on_play = function(i) self:_onPlay(i) end,
         on_done = function(ok, err)
-            self:_finish()
+            self:_finish(ok and "finished" or ("failed: " .. tostring(err)))
             if not ok then self.plugin:showError(err) end
         end,
     })
+end
+
+--- Called as a group's audio starts.
+function ReadAloud:_onPlay(i)
+    self:_show(self.list[i])
+    -- A pause asked for while the audio was still loading takes effect here,
+    -- at the first moment the player can actually pause.
+    if self.state == "paused" then
+        local voice = self.plugin:getVoice()
+        if voice:canPause() then voice:pause() end
+    end
 end
 
 --- Bring the group on screen and highlight it (called as its audio starts).
@@ -247,23 +262,29 @@ function ReadAloud:_follow(group)
     UIManager:scheduleIn(ReadAloud.FOLLOW_INTERVAL, poll)
 end
 
-function ReadAloud:_finish()
+function ReadAloud:_finish(reason)
     self.state = "stopped"
     self._follow_token = (self._follow_token or 0) + 1
+    self.pending = nil
     BookText.clearHighlight(self.ui)
+    log("read aloud stop: %s", reason or "done")
     notifyState(self, "stopped")
 end
 
-function ReadAloud:stop()
+--- Stop reading.  `reason` names the caller in the log (the bar, a suspend,
+-- leaving the book, ...), which is what makes a stop explainable afterwards.
+function ReadAloud:stop(reason)
     if self.state == "stopped" then return end
-    self:_finish()
+    reason = reason or "stopped"
+    self:_finish(reason)
     self.current = nil
-    self.plugin:getVoice():stop()
+    self.plugin:getVoice():stop(reason)
 end
 
---- Pause/resume.  File playback pauses in place; the Android system voice
--- (and audio still loading) can't pause, so it stops and later restarts the
--- current sentence.
+--- Pause/resume.  File playback pauses in place.  Android system speech, and
+-- audio that is still loading, cannot pause: the system voice stops and is
+-- restarted on resume; a loading request is left alone and paused as soon as
+-- it starts (see `_onPlay`), so the sequence and its position survive.
 function ReadAloud:togglePause()
     local voice = self.plugin:getVoice()
     if self.state == "playing" then
@@ -271,7 +292,11 @@ function ReadAloud:togglePause()
         self.state = "paused"
         if voice:canPause() then
             voice:pause()
+        elseif voice.state == "loading" then
+            -- Nothing is audible yet: hold the pause until the audio is ready
+            -- instead of cancelling the request and losing the position.
         else
+            -- Android system speech cannot pause.
             voice:stop()
         end
         notifyState(self, "paused")
@@ -280,10 +305,17 @@ function ReadAloud:togglePause()
             voice:resume()
             self.state = "playing"
             notifyState(self, "playing")
+        elseif voice.state == "loading" then
+            -- The audio is still being prepared: just take the pause back.
+            self.state = "playing"
+            notifyState(self, "playing")
         else
-            local from = self.current and self.current.first
+            -- The voice was stopped (system speech, or a stalled sequence):
+            -- restart the group that was being prepared, not the page top and
+            -- not the previous group.
+            local group = self.pending or self.current
             self.state = "stopped"
-            self:start(from)
+            self:start(group and group.first)
         end
     end
 end

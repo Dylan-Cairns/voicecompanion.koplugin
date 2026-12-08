@@ -335,4 +335,65 @@ describe("Voice (cloud engine, fake player and network)", function()
         assert_eq(voice:_playbackSpeed({ playback_speed = "fast" }, {}), 1.0)
         assert_eq(voice:_playbackSpeed({}, { speed = 0.7 }), 0.7)
     end)
+
+    it("stops the sequence and reports a clip that ends early", function()
+        local voice = newVoice()
+        local played = 0
+        function voice.player:play(_, cb)
+            played = played + 1
+            UIManager:scheduleIn(0, function()
+                cb(false, "playback stopped at 1.0s of 2.0s")
+            end)
+        end
+        local done, err
+        voice:speakSequence({ "A.", "B." }, { engine = "cloud" }, {
+            on_done = function(ok, e) done, err = ok, e end,
+        })
+        UIManager._drain()
+        assert_eq(done, false)
+        assert_match(err, "playback stopped")
+        assert_eq(played, 1, "the next group is not started")
+    end)
+
+    local function setProviderTimeout(provider_timeout)
+        local f = assert(io.open(Config.file, "w"))
+        f:write('return { timeout = 20, providers = { openrouter = { api_key = "sk-test"')
+        if provider_timeout then
+            f:write(", timeout = " .. provider_timeout)
+        end
+        f:write(" } } }")
+        f:close()
+    end
+
+    local function inFlightBudget(voice)
+        local handle
+        for _, h in pairs(voice._handles) do handle = h end
+        assert_true(handle, "a request should be in flight")
+        return handle.budget
+    end
+
+    it("gives a request the provider's own timeout, plus room for the retry", function()
+        setProviderTimeout(7)
+        local voice = newVoice()
+        voice:speak("Hello", { engine = "cloud" }, function() end)
+        assert_eq(inFlightBudget(voice), 7 * 2 + Voice.RETRY_DELAY)
+    end)
+
+    it("falls back to the configured timeout when the provider sets none", function()
+        setProviderTimeout(nil)
+        local voice = newVoice()
+        voice:speak("Hello", { engine = "cloud" }, function() end)
+        assert_eq(inFlightBudget(voice), 20 * 2 + Voice.RETRY_DELAY)
+    end)
+
+    it("logs why a request was cancelled", function()
+        local voice = newVoice()
+        voice:speak("Hello", { engine = "cloud" }, function() end)
+        voice:stop("unit test")
+        local f = assert(io.open(Stubs.TMP .. "/data/cache/voicecompanion/timing.log", "r"))
+        local text = f:read("*a")
+        f:close()
+        assert_match(text, "fetch cancel")
+        assert_match(text, "%(unit test%)")
+    end)
 end)

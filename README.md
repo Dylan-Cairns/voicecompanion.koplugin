@@ -110,7 +110,7 @@ Audio is cached on the device (50 MB by default), so replaying a word or sentenc
 - cloud voice
 - device voice
 
-Each voice request's timing (request start, how long it took, playback start and end, and the gap between items) is written to `koreader/cache/voicecompanion/timing.log`. It helps when speech is slow to start or pauses between sentences.
+Each voice request's timing (request start, how long it took, playback start and end, and the gap between items) is written to `koreader/cache/voicecompanion/timing.log`, together with read-aloud state changes, media-button presses and why a request was cancelled. Each fetch line names its cache file, so a start can be matched to the audio it produced and to its cancel or failure. It helps when speech is slow to start, pauses between sentences or stops by itself.
 
 AI voices (Gemini TTS in particular) generate each request independently, so the tone can shift between requests. Larger groups under **Settings → Reading aloud → Text per request** reduce this; each group also ends at a paragraph break when one fits inside the limit, which keeps the narration from changing tone in the middle of a paragraph. Kokoro keeps a steady voice even sentence by sentence.
 
@@ -128,6 +128,7 @@ Common issues:
 | A model rejects `speed` | It is never sent: the provider is asked for normal-speed audio and the player changes the rate |
 | Device voice: "did not start" | Install or select a TTS engine in Android settings |
 | Android device voice can't pause | Android's speech engine has no pause, so pausing stops and resuming restarts the sentence |
+| Read aloud goes quiet, or **Read from here** shows no bar | Check `timing.log`: `read aloud stop: suspend` means the app was backgrounded; a `fetch start` with no done/cancel means the request stalled. Symptom-by-symptom guide: `docs/device-runbook.md` |
 
 ## How it works
 

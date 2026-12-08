@@ -20,6 +20,12 @@ local VoiceCompanion = WidgetContainer:extend{
     is_doc_only = false,
 }
 
+--- Write one line to cache/voicecompanion/timing.log.  Required lazily, so the
+-- plugin still does nothing heavy at startup.
+local function diag(fmt, ...)
+    require("voicecompanion/log")(fmt, ...)
+end
+
 function VoiceCompanion:onDispatcherRegisterActions()
     Dispatcher:registerAction("voicecompanion_read", {
         category = "none", event = "VoiceCompanionReadAloud",
@@ -68,6 +74,7 @@ end
 -- earbuds send AVRCP play/pause keys to the media session, not through the
 -- input queue, so this is what lets them pause and resume reading.
 function VoiceCompanion:onReadAloudState(state)
+    diag("read aloud %s", state)
     if not require("device"):isAndroid() then return end
     -- Keep the screen on while narration is actually playing.  The flag lives
     -- on KOReader's own window, so it works whether FreeKiosk's activity is
@@ -149,7 +156,7 @@ end
 --- Stop book reading (if any) before another feature speaks.
 function VoiceCompanion:interruptReading()
     if self.read_aloud and self.read_aloud:isActive() then
-        self.read_aloud:stop()
+        self.read_aloud:stop("interrupted")
     end
 end
 
@@ -349,9 +356,11 @@ function VoiceCompanion:onVoiceCompanionReadAloud()
     return true
 end
 
-function VoiceCompanion:onVoiceCompanionStop()
-    if self.read_aloud then self.read_aloud:stop() end
-    if self.voice then self.voice:stop() end
+--- @param reason string|nil  caller name for the log ("user stop", "suspend",
+--   "close document", "exit", ...)
+function VoiceCompanion:onVoiceCompanionStop(reason)
+    if self.read_aloud then self.read_aloud:stop(reason or "user stop") end
+    if self.voice then self.voice:stop(reason or "user stop") end
     return true
 end
 
@@ -380,6 +389,7 @@ function VoiceCompanion:onMediaKey(code)
     local cfg = require("voicecompanion/config").load()
     local enabled = not (cfg.read_aloud and cfg.read_aloud.media_buttons == false)
     local acted = enabled and self:_actOnMediaKey(code)
+    diag("media key %d %s", code, acted and "acted" or "ignored")
     if not acted then
         logger.dbg("VoiceCompanion: media button", code,
             enabled and "ignored: nothing to play or pause" or "disabled in settings")
@@ -409,9 +419,14 @@ end
 --- A press reported by the Java media session: "toggle", "play" or "pause".
 function VoiceCompanion:onMediaSessionEvent(action)
     local cfg = require("voicecompanion/config").load()
-    if cfg.read_aloud and cfg.read_aloud.media_buttons == false then return end
+    if cfg.read_aloud and cfg.read_aloud.media_buttons == false then
+        diag("media session %s ignored (disabled)", action)
+        return
+    end
     local code = action == "play" and MEDIA_PLAY or action == "pause" and MEDIA_PAUSE or 85
-    if not self:_actOnMediaKey(code) then
+    local acted = self:_actOnMediaKey(code)
+    diag("media session %s %s", action, acted and "acted" or "ignored")
+    if not acted then
         logger.dbg("VoiceCompanion: media session button ignored:", action)
     end
 end
@@ -524,15 +539,15 @@ end
 -- ── Lifecycle ──────────────────────────────────────────────────────────
 
 function VoiceCompanion:onCloseDocument()
-    self:onVoiceCompanionStop()
+    self:onVoiceCompanionStop("close document")
 end
 
 function VoiceCompanion:onSuspend()
-    self:onVoiceCompanionStop()
+    self:onVoiceCompanionStop("suspend")
 end
 
 function VoiceCompanion:onExit()
-    self:onVoiceCompanionStop()
+    self:onVoiceCompanionStop("exit")
     if self.media_session then self.media_session:close() end
     if self.voice then self.voice:shutdown() end
 end

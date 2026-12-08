@@ -348,3 +348,51 @@ playing and `dumpsys battery unplug` simulating an unplugged charger:
 Not verified: a physical charger removal (the test used `dumpsys battery
 unplug`, then reset it), and other Onyx models or Android versions. USB adb
 stayed connected throughout; Wi-Fi adb was blocked by the router.
+
+## Diagnosing a read-aloud that goes quiet
+
+Start with what the screen shows, then read
+`koreader/cache/voicecompanion/timing.log` (it is rotated at 64 KB and every
+line starts with the local time):
+
+| What you see | Likely cause | What the log shows |
+| --- | --- | --- |
+| Bar still says **Loading voice…**, no sound | The request has not produced audio (network, provider, or the worker deadline fired) | `fetch start <job>` with no `fetch done`/`FAIL`/`fetch cancel <job>` after it; `FAIL` lines name the error |
+| Bar says **Paused** although nobody pressed pause | Media pause from earbuds, another app taking audio focus, or a Bluetooth route change | `read aloud paused`; `media session pause acted` or `media key 85 acted`; `playback stopped at …` when the player was interrupted |
+| No bar, reading stopped | The app was backgrounded (kiosk HOME, screen off, another activity) or the document was closed | `read aloud stop: suspend` / `close document` / `exit`, then `fetch cancel <job> (suspend)` |
+| Reading continues but text is skipped | The player reported an end before the clip was over (old behaviour) | Now instead: `playback stopped at 1.2s of 4.0s` and a visible error; the sequence stops rather than skipping |
+| Nothing in the log at all | The plugin never got as far as a request | Check that the book is reflowable and that the tap reached **Read from here**; `read aloud playing` is written when a sequence starts |
+
+`fetch` lines carry the cache file name as the job id, so a start can be
+matched to the audio file it produced and to its cancel or failure. Cancel
+lines include the reason (`user stop`, `suspend`, `close document`,
+`interrupted`, ...).
+
+### Incident note: 8 December 2026
+
+Read-aloud went quiet at 08:20:57 and **Read from here** then gave no bar and
+no audio. Logcat showed FreeKiosk sending HOME, which backgrounds KOReader
+(`onPause` -> `onSuspend`), so the 08:20:57 stop was the lifecycle hook, not a
+crash. Between 08:14 and 08:20 several requests started but never completed
+*or* were cancelled; a 27-character request in the same window succeeded in
+2.2 s, so the network was not simply down. The pre-reboot logcat was lost, so
+why those particular requests stalled is still unexplained. What changed
+since:
+
+- requests, playback and read-aloud state now all go to `timing.log`, with a
+  job id on every fetch and a reason on every cancel (this section);
+- a pause requested while audio is loading no longer cancels the request (it
+  is applied as soon as playback starts), and resume restarts the group that
+  was being prepared instead of the page top or the previous group;
+- a player that goes quiet before the end of its clip is reported instead of
+  being treated as finished, so text is never skipped silently;
+- the worker deadline now follows the provider's own `timeout` (plus room for
+  the one retry) instead of a separate hard-coded value;
+- if the background fork cannot start, the request fails visibly instead of
+  running on the UI thread and freezing the reader.
+
+Device trial after these changes: add `timeout = 20` to the top level of
+`configuration.lua` (leave the API key untouched - never print or rewrite it)
+and run one read-aloud session, then check `timing.log` for `fetch start` /
+`fetch done` pairs and any `fetch cancel` reason. The default stays 60 s; 20 s
+is only being tried on this device.

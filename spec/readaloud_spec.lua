@@ -1,5 +1,52 @@
 local ReadAloud = require("voicecompanion/features/readaloud")
 local BookText = require("voicecompanion/reader/booktext")
+local Config = require("voicecompanion/config")
+local UIManager = require("ui/uimanager")
+
+--- Apply `{ table, key, value }` patches, run `fn`, restore them even on error.
+local function withPatched(patches, fn)
+    local saved = {}
+    for i, p in ipairs(patches) do saved[i] = p[1][p[2]] end
+    for _, p in ipairs(patches) do p[1][p[2]] = p[3] end
+    local ok, err = pcall(fn)
+    for i, p in ipairs(patches) do p[1][p[2]] = saved[i] end
+    if not ok then error(err, 0) end
+end
+
+local function fakeUi()
+    return {
+        rolling = {},
+        document = {
+            getNextVisibleWordStart = function() end,
+            isXPointerInCurrentPage = function() return true end,
+        },
+    }
+end
+
+local function fakePlugin(voice, opts)
+    opts = opts or {}
+    local plugin = { ui = fakeUi(), getVoice = function() return voice end }
+    if opts.states then
+        plugin.onReadAloudState = function(_, s) table.insert(opts.states, s) end
+    end
+    if opts.errors then
+        plugin.showError = function(_, e) table.insert(opts.errors, e) end
+    end
+    return plugin
+end
+
+-- A book with one sentence, so start() reaches speakSequence quickly.
+local function oneSentence()
+    return {
+        { Config, "load", function()
+            return { read_aloud = { chunk_chars = 300, prefetch = 1, parallel = 1 } }
+        end },
+        { BookText, "firstSentenceOnPage", function()
+            return { text = "First.", pos0 = 1, pos1 = 7, ends_block = true }
+        end },
+        { BookText, "nextSentence", function() return nil end },
+    }
+end
 
 -- Sentences as the book walker returns them; positions are numbers.
 local function walker(texts, block_ends)
@@ -179,6 +226,89 @@ describe("ReadAloud:start grouping", function()
         assert_eq(out[1], a, "the paragraph ends before the skipped label")
         assert_eq(out[2], b .. " " .. b .. " " .. b)
         assert_nil(out[3])
+    end)
+end)
+
+describe("ReadAloud pause and resume", function()
+    it("holds a pause requested while the audio loads, then applies it", function()
+        withPatched(oneSentence(), function()
+            UIManager._reset()
+            local calls = { paused = 0, stopped = 0 }
+            local voice = { state = "loading" }
+            function voice:canPause() return self.state == "playing" end
+            function voice:isPaused() return false end
+            function voice:pause() calls.paused = calls.paused + 1 end
+            function voice:stop() calls.stopped = calls.stopped + 1 end
+            function voice:speakSequence(get, _, hooks)
+                hooks.on_item(1, get(1))
+                self.hooks = hooks
+            end
+            local ra = ReadAloud:new(fakePlugin(voice))
+            ra:start()
+            assert_eq(ra.state, "playing")
+            assert_eq(ra.pending, ra.list[1], "the group being prepared is the resume anchor")
+
+            ra:togglePause()
+            assert_eq(ra.state, "paused")
+            assert_eq(calls.stopped, 0, "a loading request is not cancelled")
+            assert_eq(calls.paused, 0, "there is nothing to pause yet")
+
+            -- The audio is ready; playback starts and the held pause applies.
+            voice.state = "playing"
+            ra:_onPlay(1)
+            assert_eq(calls.paused, 1)
+            assert_eq(ra.state, "paused")
+            assert_eq(ra.current, ra.list[1])
+        end)
+    end)
+
+    it("restarts at the group being prepared, not the one that was playing", function()
+        local voice = { state = "idle" }
+        function voice:canPause() return false end
+        function voice:isPaused() return false end
+        function voice:stop() end
+        local ra = ReadAloud:new(fakePlugin(voice))
+        local old = { text = "Old.", first = { text = "Old." } }
+        local pending = { text = "Next.", first = { text = "Next." } }
+        ra.current, ra.pending, ra.state = old, pending, "paused"
+        local resumed
+        ra.start = function(_, first) resumed = first end
+        ra:togglePause()
+        assert_eq(resumed, pending.first)
+        assert_eq(ra.state, "stopped", "start() is allowed to run")
+    end)
+end)
+
+describe("ReadAloud stop and failure", function()
+    it("names the caller in the voice's stop", function()
+        local voice = { state = "idle", stops = {} }
+        function voice:canPause() return false end
+        function voice:stop(reason) table.insert(self.stops, reason) end
+        local states = {}
+        local ra = ReadAloud:new(fakePlugin(voice, { states = states }))
+        ra.state = "playing"
+        ra:stop("suspend")
+        assert_eq(voice.stops, { "suspend" })
+        assert_eq(states, { "stopped" })
+        assert_eq(ra.state, "stopped")
+    end)
+
+    it("reports a failed sequence and clears the reading state", function()
+        withPatched(oneSentence(), function()
+            local voice = { state = "loading" }
+            function voice:canPause() return false end
+            function voice:speakSequence(get, _, hooks)
+                hooks.on_item(1, get(1))
+                self.hooks = hooks
+            end
+            local states, errors = {}, {}
+            local ra = ReadAloud:new(fakePlugin(voice, { states = states, errors = errors }))
+            ra:start()
+            voice.hooks.on_done(false, "boom")
+            assert_eq(ra.state, "stopped")
+            assert_eq(states, { "playing", "stopped" })
+            assert_eq(errors, { "boom" })
+        end)
     end)
 end)
 
