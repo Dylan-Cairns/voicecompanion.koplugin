@@ -292,13 +292,13 @@ function ReadAloud:togglePause()
         self.state = "paused"
         if voice:canPause() then
             voice:pause()
-        elseif voice.state == "loading" then
-            -- Nothing is audible yet: hold the pause until the audio is ready
-            -- instead of cancelling the request and losing the position.
-        else
+        elseif voice.state ~= "loading" then
             -- Android system speech cannot pause.
             voice:stop()
         end
+        -- Audio that is still loading is not audible yet: the pause is held
+        -- until playback starts (see `_onPlay`), instead of cancelling the
+        -- request and losing the position.
         notifyState(self, "paused")
     elseif self.state == "paused" then
         if voice:isPaused() then

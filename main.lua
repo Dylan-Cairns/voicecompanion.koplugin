@@ -502,10 +502,10 @@ end
 
 function VoiceCompanion:buildDiagnosticsMenu()
     local Diagnostics = require("voicecompanion/diagnostics")
-    local diag = {}
+    local items = {}
     local crashed = Diagnostics.crashedTest()
     if crashed then
-        table.insert(diag, {
+        table.insert(items, {
             text = T(_("⚠ Last run stopped during: %1"), crashed),
             keep_menu_open = true,
             callback = function()
@@ -516,7 +516,7 @@ function VoiceCompanion:buildDiagnosticsMenu()
         })
     end
     for _i, test in ipairs(Diagnostics.TESTS) do
-        table.insert(diag, {
+        table.insert(items, {
             text = test.title,
             keep_menu_open = true,
             callback = function()
@@ -525,7 +525,7 @@ function VoiceCompanion:buildDiagnosticsMenu()
             end,
         })
     end
-    table.insert(diag, {
+    table.insert(items, {
         text = _("Clear log"),
         keep_menu_open = true,
         callback = function(touchmenu_instance)
@@ -533,7 +533,7 @@ function VoiceCompanion:buildDiagnosticsMenu()
             if touchmenu_instance then touchmenu_instance:closeMenu() end
         end,
     })
-    return diag
+    return items
 end
 
 -- ── Lifecycle ──────────────────────────────────────────────────────────

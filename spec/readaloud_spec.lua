@@ -146,7 +146,6 @@ end)
 
 describe("ReadAloud:start citation filtering", function()
     it("passes read_aloud.skip_citations to the sentence walker", function()
-        local Config = require("voicecompanion/config")
         local old_load = Config.load
         local old_first = BookText.firstSentenceOnPage
         local old_next = BookText.nextSentence
@@ -184,7 +183,6 @@ end)
 
 describe("ReadAloud:start grouping", function()
     it("ends a group where a skipped empty sentence ends the paragraph", function()
-        local Config = require("voicecompanion/config")
         local old_load = Config.load
         local old_first = BookText.firstSentenceOnPage
         local old_next = BookText.nextSentence

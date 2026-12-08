@@ -79,9 +79,9 @@ function AndroidPlayer:play(path, on_done, opts)
     local duration = result.duration or 0
     self._position, self._duration = 0, duration > 0 and duration or nil
     local idle_polls = 0
-    local function finish(ok, err)
+    local function finish(done_ok, err)
         self:_release()
-        if on_done then on_done(ok, err) end
+        if on_done then on_done(done_ok, err) end
     end
 
     local function poll()
